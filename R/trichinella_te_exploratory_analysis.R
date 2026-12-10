@@ -15,31 +15,32 @@ conflicted::conflicts_prefer(dplyr::desc())
 library(viridis)
 library(Biostrings)
 library(ape)
+library(fs)
 
 rm(list = ls())
 ## Loading the data files
 
 ### Encapsulated species/genotypes
-trich_t2 <- read_csv("../data/GCA_001447565.2.csv")
+trich_t2 <- read_csv("data/GCA_001447565.2.csv")
 trich_t2
 
-trich_t3 <- read_csv("../data/GCA_001447585.1.csv")
+trich_t3 <- read_csv("data/GCA_001447585.1.csv")
 trich_t3
 
-trich_t5 <- read_csv("../data/GCA_001447425.1.csv")
+trich_t5 <- read_csv("data/GCA_001447425.1.csv")
 trich_t5
 
-trich_t6 <- read_csv("../data/GCA_001447435.1.csv")
+trich_t6 <- read_csv("data/GCA_001447435.1.csv")
 trich_t6
 
 ## Non-encapsulated species/genotypes
-trich_t4 <- read_csv("../data/GCA_001447575.1.csv")
+trich_t4 <- read_csv("data/GCA_001447575.1.csv")
 trich_t4
 
-trich_t10 <- read_csv("../data/GCA_001447755.1.csv")
+trich_t10 <- read_csv("data/GCA_001447755.1.csv")
 trich_t10
 
-trich_t11 <- read_csv("../data/GCA_001447665.1.csv")
+trich_t11 <- read_csv("data/GCA_001447665.1.csv")
 trich_t11
 
 ### Creating a list of the trich species we are working with.
@@ -321,7 +322,6 @@ summary(te_pca)
 
 te_pca$rotation
 
-
 ## 
 trich_datasets <- list(
   T2 = trich_t2,
@@ -492,3 +492,136 @@ sequence_clusters <- aligned_sequences |>
 
 ##Hierarchical clustering was attempted using the aligned PLE nucleotide sequences (DF003447430). However, pairwise genetic distance calculations using the raw distance model and pairwise deletion produced 515 missing distance values. These missing values prevented the hierarchical clustering algorithm from executing successfully. There was no dendrogram or clustering-based conclusions drawn from this analysis.
 
+### Classifiction of TE classes. 
+
+## Checking the frequency of matching class
+
+trich_te_combined |>
+  count(matching_class, sort = TRUE) |> view()
+
+trich_te_combined |>
+  group_by(species, matching_class) |>
+  summarise(count = n(), .groups = "drop") |>
+  arrange(species, matching_class) |> view()
+
+## Distinct matching classes
+
+matching_classes <- trich_te_combined |>
+  distinct(species, matching_class) |> view()
+
+## Visualizing the Distribution of TE matching class.
+
+ggplot(matching_classes, aes(x = species, y = matching_class)) +
+  geom_tile(fill = "mediumpurple", color = "white") +
+  labs(
+    title = "Distribution of TE Matching Classes Across Trichinella Taxa",
+    x = "Species",
+    y = "Matching Class"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 8))
+
+# Analysis of Transposable Element Sequence characteristics using FASTA (FNA) Files
+
+# Arrange FNA files in numerical order
+fna_file_path <- dir_ls("fna_files/")
+
+fna_content <- list()
+
+for (i in seq_along(fna_file_path)){
+  fna_content[[i]] <- readDNAStringSet(
+    file = fna_file_path[[i]]
+    )
+}
+
+fna_content <- set_names(
+  fna_content,
+  paste0("FNA_trich", c(5, 6, 2, 4, 3, 11, 10))
+)
+
+# Inspect the number of sequences in each FNA dataset
+lengths(fna_content)
+
+# Calculate sequence lengths for each taxon
+sequence_lengths <- lapply(fna_content, width)
+
+
+# Summarise sequence length
+sequence_length_summary <- lapply(sequence_lengths, summary) 
+
+sequence_length_summary$FNA_trich2
+sequence_length_summary$FNA_trich3
+sequence_length_summary$FNA_trich4
+sequence_length_summary$FNA_trich5
+sequence_length_summary$FNA_trich6
+sequence_length_summary$FNA_trich10
+sequence_length_summary$FNA_trich11
+
+# 4-mer Frequency Analysis Across Trichinella Genome Assemblies
+
+kmer_frequency <- list()
+
+for (i in seq_along(fna_content)) {
+  kmer_frequency[[i]] <- oligonucleotideFrequency(
+    fna_content[[i]],
+    width = 4,
+    as.prob = TRUE
+  )
+}
+kmer_frequency <- set_names(
+  kmer_frequency,
+  names(fna_content)
+)
+
+# Summarising 4-mer Frequencies Across Trichinella Taxa
+kmer_summary <- list()
+
+for (i in seq_along(kmer_frequency)) {
+  kmer_summary[[i]] <- colMeans(kmer_frequency[[i]])
+}
+
+kmer_summary <- set_names(kmer_summary, names(fna_content))
+
+# 4-mer Frequency Across Trichinella Taxa
+
+kmer_plot_data <- bind_rows(kmer_summary, .id = "taxon") |>
+  pivot_longer(
+    cols = -taxon,
+    names_to = "kmer",
+    values_to = "frequency"
+  )
+
+ggplot(kmer_plot_data, aes(x = taxon, y = kmer, fill = frequency)) +
+  geom_tile() +
+  labs(
+    title = "4-mer Frequency Across Trichinella Taxa",
+    x = "Taxon",
+    y = "4-mer",
+    fill = "Frequency"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_blank())
+
+
+# The original heatmap contained all 256 possible 4-mers making the plot crowded and difficult to interpret. To navigate this we identified the 20 4-mers with the greatest variation in frequency across taxa
+
+top_kmers <- kmer_plot_data |>
+  group_by(kmer) |>
+  summarise(variation = max(frequency) - min(frequency)) |>
+  slice_max(variation, n = 20) |>
+  pull(kmer)
+
+# Visualize the most variable 4-mer frequencies across Trichinella taxa
+
+kmer_plot_data |>
+  filter(kmer %in% top_kmers) |>
+  ggplot(aes(x = taxon, y = kmer, fill = frequency)) +
+  geom_tile(color = "white") +
+  scale_fill_viridis_c() +
+  labs(
+    title = "Most Variable 4-mer Frequencies Across Trichinella Taxa",
+    x = "Taxon",
+    y = "4-mer",
+    fill = "Frequency"
+  ) +
+  theme_minimal()
